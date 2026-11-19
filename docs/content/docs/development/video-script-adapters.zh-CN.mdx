@@ -1,0 +1,71 @@
+---
+title: 视频脚本异步适配器
+description: 自定义视频脚本提交任务、查询状态和刷新恢复的约定
+---
+
+# 视频脚本异步适配器
+
+视频模型的「调用脚本」可以返回一个实现 `create()` 和 `poll(taskId)` 的对象，由画布负责保存任务 ID、轮询、刷新恢复和结果入库。直接返回视频 URL 或 Blob 的脚本仍可使用，但不具备远端任务恢复能力。
+
+```js
+const endpoint = baseUrl.replace(/\/+$/, "");
+return {
+  async create() {
+    // 在这里上传参考素材并提交任务；字段按服务商实际协议调整。
+    const task = await request({
+      method: "post",
+      url: `${endpoint}/jobs`,
+      headers: { Authorization: `Bearer ${apiKey}` },
+      data: { prompt, ...params },
+    });
+    return { id: task.id };
+  },
+  async poll(taskId) {
+    const state = await request({
+      method: "get",
+      url: `${endpoint}/jobs/${encodeURIComponent(taskId)}`,
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (state.status === "failed") return { status: "failed", error: state.error.message };
+    if (state.status === "completed") return { status: "completed", result: { url: state.url } };
+    return { status: "pending" };
+  },
+};
+```
+
+## 方法约定
+
+- `create()` 只负责上传和提交，返回 `{ id: "远端任务 ID" }`，不要等待任务完成。
+- `poll(taskId)` 只查询一次，返回 `pending`、`completed` 或 `failed` 状态。
+- `completed` 的 `result` 可以是 `{ url }`、`{ blob }`、视频 URL 字符串或 Blob。
+- 网络、鉴权、下载错误用 `throw` 抛出，画布保留任务 ID，可再次「获取任务状态」。只有确定远端任务已失败时才返回 `failed`，画布随后允许重新生成。
+- 不要在脚本顶层上传或提交。刷新和每次查询时都会重新执行脚本，取得适配器并仅调用 `poll(taskId)`；它必须独立工作，不能依赖 `create()` 修改的闭包状态。
+- 查询阶段只提供保存的生成参数与渠道配置，`prompt` 和参考素材数组为空。需要的远端信息应能由任务 ID 查询取得。
+
+## 保存和恢复
+
+画布将远端 ID、渠道模型标识、脚本、Base URL、生成参数和轮询设置保存到视频节点，提交返回后立即保存画布，再开始查询。编辑渠道脚本或地址不影响已有任务使用的快照；删除原渠道或模型会阻止恢复，不会切换到其他渠道。
+
+API Key 从原渠道的当前配置读取，不作为独立字段写入任务快照。不要在脚本或生成参数里硬编码密钥，否则它仍会随这些内容保存。
+
+刷新后，仍没有视频内容但保留任务 ID 的视频节点会自动续查。超时或查询报错后可以手动「获取任务状态」。停止查询、离开画布或刷新不会取消服务端任务。
+
+如果在服务端返回任务 ID 之前刷新，浏览器还没有可保存的 ID，无法自动恢复该次提交。旧脚本此前在内部提交的任务也不会自动补回 ID。
+
+## 查询间隔和超时
+
+适配器可返回可选的 `polling`：
+
+```js
+polling: { intervalMs: 10_000, timeoutMs: 24 * 60 * 60 * 1000 }
+```
+
+两项均为正的有限毫秒数。上述配置是 ComfyUI 示例已确认的 10 秒间隔、一天超时；每轮等待发生在一次查询结束之后。未提供 `polling` 时沿用现有的每轮等待 2.5 秒、最多 120 次查询。刷新或手动续查会开始新的等待周期，网络请求报错会提前停止等待并保留任务 ID。
+
+## ComfyUI 示例
+
+仓库根目录 `comfyui-minimax-h3-script.js` 是完整的 H3 参考生成示例。复制全文到视频模型的调用脚本，Base URL 填 ComfyUI 地址；无鉴权服务的 API Key 可填 `unused`，示例不会发送它。
+
+示例的 `create()` 上传可选图片、视频、音频并调用 `/prompt`，返回 `prompt_id`；`poll(taskId)` 查询 `/history/{id}`，完成后从 SaveVideo 节点 `92` 取得文件信息，通过 `/view` 下载 Blob。任务 ID 由画布管理，不再需要 `resumeTaskId`。
+
+比例、分辨率、时长来自画布，尺寸和帧数沿用原工作流的对齐规则，参考视频需 24 fps。`enableLora` 控制原模型 20 步与 Lightning LoRA 4 步。

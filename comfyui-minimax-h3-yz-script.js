@@ -1,0 +1,132 @@
+// YZ金鱼 MiniMax H3 终极篇：复制全文到视频模型的「调用脚本」。
+// 需要支持 create/poll 异步适配器的项目版本；提交的工作流完整嵌入，无需读取本地 JSON。
+// 保留 SelfLift、稀疏注意力、SigmaShift、分块前馈和预览节点；需安装原工作流依赖。
+// Base URL 填 ComfyUI 地址，API Key 可填 unused（不发送）。
+// 比例/分辨率/时长来自画布；参考图片、视频、音频均可为空，参考视频需 24 fps。
+// 视频音轨优先于独立音频编号。任务 ID 由画布管理，刷新后只查询，不重复提交。
+// 默认保持新工作流的两层 LoRA、12 步和第 6 步切换；关闭 LoRA 不自动改采样参数。
+const enableLora = true; // lora_main：dmad_full_dareties，强度 0.8。
+const enableStyleLora = true; // lora_style：MysticXXX_MMH3-V1，强度 0.35。
+const endpoint = baseUrl.trim().replace(/\/+$/, "");
+
+async function call(path, options = {}) {
+  try {
+    return await request({ ...options, url: `${endpoint}${path}` });
+  } catch (error) {
+    const detail = error.response?.data;
+    throw new Error(`ComfyUI ${path} 请求失败：${detail ? JSON.stringify(detail) : error.message}`);
+  }
+}
+
+async function upload(blob, extension) {
+  const form = new FormData();
+  form.append("image", blob, `canvas-${crypto.randomUUID()}.${extension}`);
+  form.append("type", "input");
+  const uploaded = await call("/upload/image", { method: "post", data: form });
+  if (!uploaded.name) throw new Error("参考素材上传失败：没有返回文件名");
+  return uploaded.subfolder ? `${uploaded.subfolder}/${uploaded.name}` : uploaded.name;
+}
+
+async function create() {
+  const pixels = String(params.size || "").match(/^(\d+)x(\d+)$/);
+  const [rw, rh] = params.ratio.split(":").map(Number);
+  const resolution = Number(params.resolution.replace(/p$/i, ""));
+  const width = Math.max(32, Math.round((pixels ? Number(pixels[1]) : resolution * Math.max(1, rw / rh)) / 32) * 32);
+  const height = Math.max(32, Math.round((pixels ? Number(pixels[2]) : resolution * Math.max(1, rh / rw)) / 32) * 32);
+  const frames = Math.max(5, Math.round(Number(params.seconds) * 24));
+  const length = frames + (5 - frames % 17 + 17) % 17;
+  const workflow = {
+    "video_vae": {"inputs": {"vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"}, "class_type": "VAELoader"},
+    "audio_vae": {"inputs": {"vae_name": "minimax_h3_audio_vae_fp32.safetensors"}, "class_type": "VAELoader"},
+    "text_encoder": {"inputs": {"clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "type": "minimax", "device": "default"}, "class_type": "CLIPLoader"},
+    "lora_main": {"inputs": {"lora_name": "minimax_h3_dmad_full_dareties_v4_step600_comfy_fro.safetensors", "strength_model": 0.8, "model": ["load_model", 0]}, "class_type": "LoraLoaderModelOnly"},
+    "load_model": {"inputs": {"unet_name": "minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors", "weight_dtype": "default"}, "class_type": "UNETLoader"},
+    "decode_video": {"inputs": {"samples": ["sampler", 0], "vae": ["video_vae", 0]}, "class_type": "VAEDecode"},
+    "decode_audio": {"inputs": {"samples": ["sampler", 0], "vae": ["audio_vae", 0]}, "class_type": "VAEDecodeAudio"},
+    "sampler_select": {"inputs": {"sampler_name": "euler"}, "class_type": "KSamplerSelect"},
+    "scheduler": {"inputs": {"scheduler": "simple", "steps": 12, "denoise": 1, "model": ["model_preview", 0]}, "class_type": "BasicScheduler"},
+    "reference_to_video": {"inputs": {"prompt": prompt, "width": width, "height": height, "length": length, "ref_image_size": "max", "clip": ["text_encoder", 0], "vae": ["video_vae", 0], "audio_vae": ["audio_vae", 0]}, "class_type": "MiniMaxH3ReferenceToVideo"},
+    "model_preview": {"inputs": {"max_resolution": 1024, "jpeg_quality": 80, "suppress_default_preview": true, "preview_frames": 1024, "preview_fps": 12, "tiny_vae": "taeh3.safetensors", "model": ["chunk_feed_forward", 0], "vae": ["video_vae", 0]}, "class_type": "ModelPreviewOverrideKJ"},
+    "attention_backend": {"inputs": {"attention": "comfy kitchen attention", "model": ["lora_style", 0]}, "class_type": "ModelAttentionBackend"},
+    "sparse_attention": {"inputs": {"selection": "sol-attn", "selection.tau": 1.3, "start_percent": 0.2, "end_percent": 1, "dense_blocks": "", "min_tokens": 12288, "extra_tokens": 256, "sink_conditioning": "exact_kv_and_rows", "verbose": true, "model": ["attention_backend", 0]}, "class_type": "BlockSparseAttention"},
+    "sigma_shift": {"inputs": {"shift_video": 12, "shift_audio": 3, "model": ["sparse_attention", 0]}, "class_type": "MiniMaxH3SigmaShift"},
+    "save_video": {"inputs": {"frame_rate": 24, "loop_count": 0, "filename_prefix": "YZ_H3_", "format": "video/h264-mp4", "pix_fmt": "yuv420p", "crf": 19, "save_metadata": true, "trim_to_audio": false, "pingpong": false, "save_output": true, "images": ["decode_video", 0], "audio": ["decode_audio", 0]}, "class_type": "VHS_VideoCombine"},
+    "sampler": {"inputs": {"seed": 880566966061539, "cfg": 1, "transition_step": 6, "lowres_scale": 0.6, "rho": 0, "w_min": 0.5, "w_max": 1, "upscaler_model": "minimax_h3_latent_upscaler_3d_fp16.safetensors", "highres_tiling": true, "upscaler_unload": true, "model": ["model_preview", 0], "positive": ["reference_to_video", 0], "negative": ["negative_conditioning", 0], "vae": ["video_vae", 0], "latent_image": ["reference_to_video", 1], "sampler": ["sampler_select", 0], "sigmas": ["scheduler", 0]}, "class_type": "SelfLiftH3Sampler"},
+    "lora_style": {"inputs": {"lora_name": "MysticXXX_MMH3-V1.safetensors", "strength_model": 0.35, "model": ["lora_main", 0]}, "class_type": "LoraLoaderModelOnly"},
+    "chunk_feed_forward": {"inputs": {"chunks": 2, "seq_threshold": 4096, "model": ["sigma_shift", 0]}, "class_type": "MiniMaxChunkFeedForward"},
+    "negative_conditioning": {"inputs": {"conditioning": ["reference_to_video", 0]}, "class_type": "ConditioningZeroOut"},
+  };
+
+  // 两个开关分别控制原工作流的 LoRA；关闭后直接连接上游模型。
+  if (!enableLora) {
+    delete workflow["lora_main"];
+    workflow["lora_style"].inputs.model = ["load_model", 0];
+  }
+  if (!enableStyleLora) {
+    const model = workflow["lora_style"].inputs.model;
+    delete workflow["lora_style"];
+    workflow["attention_backend"].inputs.model = model;
+  }
+
+  if (images.length > 9) throw new Error("MiniMax H3 节点最多支持 9 张参考图片");
+
+  for (const [index, dataUrl] of images.entries()) {
+    const blob = await (await fetch(dataUrl, { signal })).blob();
+    const extension = blob.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+    const filename = await upload(blob, extension);
+    const id = `canvas_reference_${index}`;
+    workflow[id] = { class_type: "LoadImage", inputs: { image: filename } };
+    // ComfyUI API 使用从 0 开始的扁平点号键；提示词里的 Picture 从 1 开始。
+    workflow["reference_to_video"].inputs[`ref_images.ref_image_${index}`] = [id, 0];
+  }
+
+  for (const [index, video] of videos.entries()) {
+    const filename = await upload(video, video.name.split(".").pop());
+    const loadId = `canvas_video_${index}`;
+    const componentsId = `canvas_video_components_${index}`;
+    workflow[loadId] = { class_type: "LoadVideo", inputs: { file: filename } };
+    workflow[componentsId] = { class_type: "GetVideoComponents", inputs: { video: [loadId, 0] } };
+    workflow["reference_to_video"].inputs[`ref_videos.ref_video_${index}`] = [componentsId, 0];
+    workflow["reference_to_video"].inputs[`ref_video_audios.ref_video_audio_${index}`] = [componentsId, 1];
+  }
+
+  for (const [index, audio] of audios.entries()) {
+    const filename = await upload(audio, audio.name.split(".").pop());
+    const id = `canvas_audio_${index}`;
+    workflow[id] = { class_type: "LoadAudio", inputs: { audio: filename } };
+    workflow["reference_to_video"].inputs[`ref_audios.ref_audio_${index}`] = [id, 0];
+  }
+
+  const created = await call("/prompt", { method: "post", data: { prompt: workflow } });
+  if (!created.prompt_id || Object.keys(created.node_errors || {}).length) {
+    throw new Error(`ComfyUI 工作流校验失败：${JSON.stringify(created)}`);
+  }
+  return { id: created.prompt_id };
+}
+
+async function query(taskId) {
+  const history = await call(`/history/${encodeURIComponent(taskId)}`, { method: "get" });
+  const task = history[taskId];
+  if (!task) return { status: "pending" };
+  const failure = task.status?.messages?.find(([type]) => type === "execution_error" || type === "execution_interrupted");
+  if (failure || task.status?.status_str === "error") {
+    return { status: "failed", error: failure?.[1]?.exception_message || "ComfyUI 工作流执行失败或已中断" };
+  }
+  // VHS_VideoCombine 的视频输出位于 gifs，保留文件名、子目录和存储类型。
+  const file = task.outputs?.["save_video"]?.gifs?.find((item) => item.filename && item.format?.startsWith("video/"))
+    || task.outputs?.["save_video"]?.gifs?.find((item) => item.filename?.toLowerCase().endsWith(".mp4"));
+  if (!file?.filename) {
+    return task.status?.completed
+      ? { status: "failed", error: "ComfyUI 已完成，但 VHS_VideoCombine 节点 save_video 没有返回视频文件" }
+      : { status: "pending" };
+  }
+  const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder || "", type: file.type || "output" });
+  const blob = await call(`/view?${query}`, { method: "get", responseType: "blob" });
+  return { status: "completed", result: { blob } };
+}
+
+return {
+  create,
+  poll: query,
+  polling: { intervalMs: 10_000, timeoutMs: 24 * 60 * 60 * 1000 },
+};

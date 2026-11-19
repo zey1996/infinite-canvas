@@ -132,6 +132,8 @@ bun install
 bun run dev
 ```
 
+已安装 `web/` 和 `canvas-agent/` 依赖后，可在仓库根目录运行 `./start.sh`，同时启动前端与本地 Agent（macOS / Linux）。按 `Ctrl+C` 同时停止两个服务，Agent 连接地址和 token 会显示在终端。
+
 ### Docker 运行
 
 ```bash

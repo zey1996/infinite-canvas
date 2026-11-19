@@ -4,6 +4,7 @@
   "defaultOpen": true,
   "pages": [
     "local-development",
+    "video-script-adapters",
     "canvas-data-structure",
     "local-codex-canvas"
   ]

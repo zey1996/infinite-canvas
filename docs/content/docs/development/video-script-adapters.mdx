@@ -1,0 +1,56 @@
+---
+title: Async Video Script Adapters
+description: Submit, poll and resume custom video generation tasks
+---
+
+# Async Video Script Adapters
+
+A video model script can return an adapter implementing `create()` and `poll(taskId)`. The canvas persists the remote task and owns polling, refresh recovery and video storage. Existing scripts that return a URL or Blob directly still work, but cannot resume remote work after refresh.
+
+```js
+const endpoint = baseUrl.replace(/\/+$/, "");
+return {
+  async create() {
+    const task = await request({
+      method: "post",
+      url: `${endpoint}/jobs`,
+      headers: { Authorization: `Bearer ${apiKey}` },
+      data: { prompt, ...params },
+    });
+    return { id: task.id };
+  },
+  async poll(taskId) {
+    const state = await request({
+      method: "get",
+      url: `${endpoint}/jobs/${encodeURIComponent(taskId)}`,
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (state.status === "failed") return { status: "failed", error: state.error.message };
+    if (state.status === "completed") return { status: "completed", result: { url: state.url } };
+    return { status: "pending" };
+  },
+};
+```
+
+The paths and response fields above are illustrative; adapt them to the actual service.
+
+- `create()` uploads references and submits once, returning `{ id: "remote-task-id" }` without waiting for completion.
+- `poll(taskId)` queries once and returns `pending`, `completed` with a `result`, or `failed` with an `error`.
+- A completed result may be `{ url }`, `{ blob }`, a URL string or a Blob.
+- Throw for network, authentication or download errors: the canvas retains the ID for **Get task status**. Return `failed` only for terminal remote failure, which allows a fresh generation.
+- Never submit at script top level. Each query re-evaluates the factory and calls only `poll(taskId)`, including after refresh. Querying cannot depend on state set by `create()`.
+- Polling receives saved generation parameters and provider configuration, with empty prompt/reference inputs. Resolve remote information from the task ID.
+
+The node stores the remote ID, provider-model identity, script, Base URL, parameters and polling options before querying. Existing tasks use their snapshots even if the provider script or endpoint changes. Removing the original model/provider blocks recovery. The current API key is read from the original provider, not saved as a separate task field; never hardcode secrets in scripts or parameters.
+
+Nodes with an ID and no video resume on refresh. Timeouts and query errors keep the task for manual recovery. Stopping, navigating away or refreshing does not cancel server work. Refreshing before the server returns an ID cannot resume that submission, and old one-shot scripts do not retroactively acquire task IDs.
+
+Optional adapter configuration:
+
+```js
+polling: { intervalMs: 10_000, timeoutMs: 24 * 60 * 60 * 1000 }
+```
+
+Both values must be positive finite milliseconds. This is the previously selected ComfyUI policy: wait 10 seconds after each query, with a one-day polling timeout. Without this option the existing 2.5-second delay and 120-query limit apply. Refreshing or manually resuming starts a new wait period; request errors stop it early and preserve the ID.
+
+The root `comfyui-minimax-h3-script.js` is a complete example: `create()` uploads optional references and submits `/prompt`; `poll()` queries `/history/{id}` and downloads SaveVideo output `92` through `/view`. Paste it into a video model script with your ComfyUI Base URL. For an unauthenticated server use `unused` as the nonempty API key; the example does not send it. No `resumeTaskId` is needed. Canvas settings control dimensions and duration, references are optional, reference videos must be 24 fps, and `enableLora` selects the original 20-step model or the 4-step Lightning LoRA.

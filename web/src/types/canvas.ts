@@ -1,3 +1,5 @@
+import type { VideoPluginTaskContext } from "@/services/api/video";
+
 export type Position = {
     x: number;
     y: number;
@@ -82,7 +84,8 @@ export type CanvasNodeMetadata = {
     bytes?: number;
     durationMs?: number;
     videoTaskId?: string;
-    videoTaskProvider?: "openai" | "gemini";
+    videoTaskProvider?: "openai" | "gemini" | "plugin";
+    videoTaskContext?: VideoPluginTaskContext;
     groupId?: string;
     interactive?: boolean; // Plugin node interaction/move state; see CanvasNodeDefinition.interactionToggle.
 };

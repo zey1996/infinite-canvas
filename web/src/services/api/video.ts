@@ -6,7 +6,7 @@ import { dataUrlToFile, readFileAsDataUrl } from "@/lib/image-utils";
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio } from "@/lib/media-size";
 import { getMediaBlob, resolveMediaUrl, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { imageToDataUrl } from "@/services/image-storage";
-import { boolConfig, buildApiUrl, modelOptionName, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig } from "@/stores/use-config-store";
+import { boolConfig, buildApiUrl, modelCapabilityOf, modelOptionName, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig } from "@/stores/use-config-store";
 import { runModelPlugin } from "./model-plugin";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
@@ -19,7 +19,13 @@ type VideoMediaOptions = RequestOptions & { videos?: ReferenceVideo[]; audios?: 
 const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
 
 export type VideoGenerationResult = { blob?: Blob; url?: string; mimeType?: string };
-export type VideoGenerationTask = { id: string; provider: "openai" | "gemini" | "plugin"; model: string };
+export type VideoPluginAdapter = {
+    create: () => Promise<{ id: string }>;
+    poll: (taskId: string) => Promise<{ status: "pending" } | { status: "completed"; result: unknown } | { status: "failed"; error: string }>;
+    polling?: { intervalMs: number; timeoutMs: number };
+};
+export type VideoPluginTaskContext = { script: string; baseUrl: string; model: string; params: Record<string, unknown>; polling?: VideoPluginAdapter["polling"] };
+export type VideoGenerationTask = { id: string; provider: "openai" | "gemini" | "plugin"; model: string; context?: VideoPluginTaskContext };
 type GeminiInlineData = { bytesBase64Encoded: string; mimeType: string };
 type GeminiVideoOperation = {
     name?: string;
@@ -48,13 +54,16 @@ export async function requestVideoGeneration(config: AiConfig, prompt: string, r
 }
 
 export async function waitForVideoGenerationTask(config: AiConfig, task: VideoGenerationTask, options?: RequestOptions): Promise<VideoGenerationResult> {
-    for (let attempt = 0; attempt < 120; attempt += 1) {
+    const polling = task.context?.polling;
+    const startedAt = performance.now();
+    for (let attempt = 0; polling || attempt < 120; attempt += 1) {
         if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const state = await pollVideoGenerationTask(config, task, options);
+        if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
         if (state.status === "completed") return state.result;
         if (state.status === "failed") throw videoTaskFailed(state.error);
-        if (attempt === 119) throw new Error(apiText("videoTimeout", { provider: "" }));
-        await delay(2500, options?.signal);
+        if (polling ? performance.now() - startedAt >= polling.timeoutMs : attempt === 119) throw new Error(apiText("videoTimeout", { provider: "" }));
+        await delay(polling?.intervalMs ?? 2500, options?.signal);
     }
     throw new Error(apiText("videoTimeout", { provider: "" }));
 }
@@ -81,6 +90,7 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
 
 export async function pollVideoGenerationTask(config: AiConfig, task: VideoGenerationTask, options?: RequestOptions): Promise<VideoGenerationTaskState> {
     if (task.provider === "plugin") {
+        if (task.context) return pollPluginVideoTask(config, task, options);
         const result = pluginVideoResults.get(task.id);
         return result ? { status: "completed", result } : { status: "failed", error: apiText("pluginVideoExpired") };
     }
@@ -96,30 +106,57 @@ async function createPluginVideoTask(config: AiConfig, model: string, script: st
     const refs = await Promise.all(references.map((image) => imageToDataUrl(image)));
     const videos = await Promise.all((options?.videos || []).map((video) => referenceMediaToFile(video, "ref.mp4", "invalidReferenceVideo", options)));
     const audios = await Promise.all((options?.audios || []).map((audio) => referenceMediaToFile(audio, "ref.mp3", "invalidReferenceAudio", options)));
-    const result = videoPluginResult(
-        await runModelPlugin({
-            capability: "video",
-            script,
-            config,
-            prompt,
-            images: refs,
-            videos,
-            audios,
-            params: {
-                seconds: normalizeVideoSeconds(config.videoSeconds),
-                size: normalizeVideoSize(config.size, config.vquality),
-                resolution: normalizeVideoResolution(config.vquality),
-                ratio: videoAspectRatio(config.size),
-                generateAudio: boolConfig(config.videoGenerateAudio, true),
-                watermark: boolConfig(config.videoWatermark, false),
-                mode: resolveVideoMode(config.videoMode, refs.length),
-            },
-            signal: options?.signal,
-        }),
-    );
+    const params = {
+        seconds: normalizeVideoSeconds(config.videoSeconds),
+        size: normalizeVideoSize(config.size, config.vquality),
+        resolution: normalizeVideoResolution(config.vquality),
+        ratio: videoAspectRatio(config.size),
+        generateAudio: boolConfig(config.videoGenerateAudio, true),
+        watermark: boolConfig(config.videoWatermark, false),
+        mode: resolveVideoMode(config.videoMode, refs.length),
+    };
+    const result = await runModelPlugin({
+        capability: "video",
+        script,
+        config,
+        prompt,
+        images: refs,
+        videos,
+        audios,
+        params,
+        signal: options?.signal,
+    });
+    if (isVideoPluginAdapter(result)) {
+        const polling = result.polling;
+        if (polling && ![polling.intervalMs, polling.timeoutMs].every((value) => Number.isFinite(value) && value > 0)) throw new Error(apiText("invalidVideoPolling"));
+        const task = await result.create();
+        if (typeof task?.id !== "string" || !task.id.trim()) throw new Error(apiText("noVideoTaskId"));
+        return { id: task.id, provider: "plugin", model, context: { script, baseUrl: config.baseUrl, model, params, polling } };
+    }
     const id = nanoid();
-    pluginVideoResults.set(id, result);
+    pluginVideoResults.set(id, videoPluginResult(result));
     return { id, provider: "plugin", model };
+}
+
+function isVideoPluginAdapter(value: unknown): value is VideoPluginAdapter {
+    if (!value || typeof value !== "object" || !("create" in value || "poll" in value)) return false;
+    const adapter = value as VideoPluginAdapter;
+    if (typeof adapter.create !== "function" || typeof adapter.poll !== "function") throw new Error(apiText("invalidVideoAdapter"));
+    return true;
+}
+
+async function pollPluginVideoTask(config: AiConfig, task: VideoGenerationTask, options?: RequestOptions): Promise<VideoGenerationTaskState> {
+    const context = task.context!;
+    if (modelCapabilityOf(config, context.model) !== "video") throw new Error(apiText("videoModelRequired"));
+    const requestConfig = { ...resolveModelRequestConfig(config, context.model), baseUrl: context.baseUrl };
+    assertVideoConfig(requestConfig, requestConfig.model);
+    const adapter = await runModelPlugin({ capability: "video", script: context.script, config: requestConfig, params: context.params, signal: options?.signal });
+    if (!isVideoPluginAdapter(adapter)) throw new Error(apiText("invalidVideoAdapter"));
+    const state = await adapter.poll(task.id);
+    if (state?.status === "pending") return { status: "pending" };
+    if (state?.status === "failed") return { status: "failed", error: state.error || apiText("videoGenerationFailed") };
+    if (state?.status === "completed") return { status: "completed", result: videoPluginResult(state.result) };
+    throw new Error(apiText("invalidVideoTaskState"));
 }
 
 function videoPluginResult(result: unknown): VideoGenerationResult {
@@ -428,14 +465,14 @@ function delay(ms: number, signal?: AbortSignal) {
             reject(new DOMException("Aborted", "AbortError"));
             return;
         }
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener(
-            "abort",
-            () => {
-                clearTimeout(timer);
-                reject(new DOMException("Aborted", "AbortError"));
-            },
-            { once: true },
-        );
+        const abort = () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", abort);
+            resolve();
+        }, ms);
+        signal?.addEventListener("abort", abort, { once: true });
     });
 }

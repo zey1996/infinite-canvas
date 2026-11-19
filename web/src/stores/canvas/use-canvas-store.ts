@@ -1,9 +1,11 @@
 import { create } from "zustand";
-import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
+import { persist, type StorageValue } from "zustand/middleware";
+import localforage from "localforage";
 
 import { nanoid } from "nanoid";
 import i18n from "@/i18n";
 import { localForageStorage } from "@/lib/localforage-storage";
+import { createCanvasStorage } from "./canvas-storage";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
@@ -26,7 +28,7 @@ export type CanvasDeletedProject = {
     deletedAt: string;
 };
 
-type CanvasStore = {
+export type CanvasStore = {
     hydrated: boolean;
     projects: CanvasProject[];
     deletedProjects: CanvasDeletedProject[];
@@ -41,30 +43,17 @@ type CanvasStore = {
 
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
 const CANVAS_STORE_KEY = "infinite-canvas:canvas_store";
-type PersistedCanvasState = Pick<CanvasStore, "projects" | "deletedProjects">;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let queuedPersistState: PersistedCanvasState | null = null;
-
-const canvasStorage: PersistStorage<CanvasStore> = {
-    getItem: async (name) => {
-        const value = await localForageStorage.getItem(name);
-        if (!value) return null;
-        const parsed = JSON.parse(value) as StorageValue<CanvasStore>;
-        queuedPersistState = parsed.state as PersistedCanvasState;
-        return parsed;
+const canvasDb = localforage.createInstance({ name: "infinite-canvas", storeName: "app_state" });
+const { storage: canvasStorage, flush: flushCanvasStorage } = createCanvasStorage({
+    // Legacy reads retain their existing fallback; split records must share one backend.
+    getItem: (key) => key === CANVAS_STORE_KEY ? localForageStorage.getItem(key) : canvasDb.getItem<string>(key),
+    setItem: async (key, value) => { await canvasDb.setItem(key, value); },
+    removeItem: async (key) => {
+        if (key === CANVAS_STORE_KEY) await localForageStorage.removeItem(key);
+        else await canvasDb.removeItem(key);
     },
-    setItem: (name, value) => {
-        const nextState = value.state as PersistedCanvasState;
-        if (queuedPersistState && queuedPersistState.projects === nextState.projects && queuedPersistState.deletedProjects === nextState.deletedProjects) return;
-        queuedPersistState = nextState;
-        if (saveTimer) clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => {
-            saveTimer = null;
-            void localForageStorage.setItem(name, JSON.stringify(value));
-        }, 400);
-    },
-    removeItem: (name) => localForageStorage.removeItem(name),
-};
+}, CANVAS_STORE_KEY);
+export { flushCanvasStorage };
 
 export const useCanvasStore = create<CanvasStore>()(
     persist(
@@ -138,8 +127,9 @@ export const useCanvasStore = create<CanvasStore>()(
                     projects: state.projects,
                     deletedProjects: state.deletedProjects,
                 }) as StorageValue<CanvasStore>["state"],
-            onRehydrateStorage: () => () => {
-                useCanvasStore.setState({ hydrated: true });
+            onRehydrateStorage: () => (_state, error) => {
+                if (error) console.error("Failed to load canvas projects", error);
+                else useCanvasStore.setState({ hydrated: true });
             },
         },
     ),

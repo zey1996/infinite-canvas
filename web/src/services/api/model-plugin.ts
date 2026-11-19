@@ -207,6 +207,7 @@ export function getPluginAuthoringPrompt(capability: ModelCapability, modelName:
         "",
         i18n.t("modelPlugin.authoring.rulesTitle"),
         i18n.t("modelPlugin.authoring.rules"),
+        ...(capability === "video" ? ["", i18n.t("modelPlugin.asyncVideo")] : []),
     ];
     const templates = getPluginTemplates()[capability];
     if (templates.length) {
