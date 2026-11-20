@@ -19,6 +19,7 @@ export const NODE_DEFAULT_SIZE = {
     [CanvasNodeType.Video]: { width: 420, height: 236, get title() { return i18n.t("canvas.nodeTypes.video"); } },
     [CanvasNodeType.Audio]: { width: 340, height: 120, get title() { return i18n.t("canvas.nodeTypes.audio"); } },
     [CanvasNodeType.Group]: { width: 760, height: 480, get title() { return i18n.t("canvas.nodeTypes.group"); } },
+    [CanvasNodeType.ReferenceRegistry]: { width: 240, height: 108, get title() { return i18n.t("canvas.nodeTypes.referenceRegistry"); } },
 } satisfies Record<CanvasNodeType, { width: number; height: number; title: string }>;
 
 export const NODE_SPECS = {
@@ -44,6 +45,10 @@ export const NODE_SPECS = {
     },
     [CanvasNodeType.Group]: {
         width: 760, height: 480, get title() { return NODE_DEFAULT_SIZE[CanvasNodeType.Group].title; },
+        metadata: { status: "idle" },
+    },
+    [CanvasNodeType.ReferenceRegistry]: {
+        width: 240, height: 108, get title() { return NODE_DEFAULT_SIZE[CanvasNodeType.ReferenceRegistry].title; },
         metadata: { status: "idle" },
     },
 } satisfies Record<CanvasNodeType, CanvasNodeSpec>;

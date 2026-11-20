@@ -6,6 +6,7 @@ import { FileText, Image as ImageIcon, Music2, Video } from "lucide-react";
 
 import i18n from "@/i18n";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { NODE_MENTION_QUERY_PATTERN, NODE_REFERENCE_PATTERN, nodeReferenceToken } from "@/lib/canvas/canvas-reference-tokens";
 import { isImeComposing, isPlainEnterKey } from "@/lib/keyboard-event";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
@@ -30,7 +31,7 @@ type Token =
     | { type: "reference"; label: string };
 
 // Prompt-panel contentEditable input: @ references embed thumbnail chips instead of plain label text.
-// Serialization converts chips back to reference labels so the generated value matches the former textarea semantics.
+// Connected chips keep their labels; named references serialize to stable node tokens.
 export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
@@ -43,9 +44,17 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     const [imagePreview, setImagePreview] = useState<string | null>(null);
 
     const activeReferences = useMemo(() => references.filter((item) => item.active), [references]);
-    const referenceByLabel = useMemo(() => new Map(activeReferences.map((item) => [item.label, item])), [activeReferences]);
+    const referenceByLabel = useMemo(() => {
+        const map = new Map<string, CanvasResourceReference>();
+        for (const item of activeReferences) {
+            if (!item.token) map.set(item.label, item);
+            const token = nodeReferenceToken(item.nodeId);
+            map.set(token, { ...item, token });
+        }
+        return map;
+    }, [activeReferences]);
     // Match longer labels first so a shorter label cannot split a longer one.
-    const activeLabels = useMemo(() => Array.from(new Set(activeReferences.map((item) => item.label))).sort((a, b) => b.length - a.length), [activeReferences]);
+    const activeLabels = useMemo(() => Array.from(new Set(activeReferences.filter((item) => !item.token).map((item) => item.label))).sort((a, b) => b.length - a.length), [activeReferences]);
     const tokens = useMemo(() => parseTokens(value, activeLabels), [value, activeLabels]);
 
     const candidates = useMemo(() => {
@@ -87,7 +96,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
 
     const syncMention = () => {
         const text = textBeforeCaret();
-        const match = /@([^\s@]*)$/.exec(text);
+        const match = NODE_MENTION_QUERY_PATTERN.exec(text);
         if (!match || !activeReferences.length) {
             closeMention();
             return;
@@ -251,8 +260,8 @@ function MentionMenu({ rect, references, activeIndex, theme, onSelect }: { rect:
                 >
                     <ReferencePreview reference={reference} />
                     <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{reference.label}</span>
-                        <span className="block truncate opacity-65">{reference.text || reference.title}</span>
+                        <span className="block truncate font-medium">{reference.token ? reference.title : reference.label}</span>
+                        <span className="block truncate opacity-65">{reference.text || (reference.token ? reference.label : reference.title)}</span>
                     </span>
                 </button>
             ))}
@@ -262,8 +271,8 @@ function MentionMenu({ rect, references, activeIndex, theme, onSelect }: { rect:
 }
 
 function ReferencePreview({ reference }: { reference: CanvasResourceReference }) {
-    if (reference.kind === "image" && reference.previewUrl) return <img src={reference.previewUrl} alt="" className="size-9 rounded-md object-cover" />;
-    if (reference.kind === "video" && reference.previewUrl) return <video src={reference.previewUrl} className="size-9 rounded-md bg-black object-cover" muted preload="metadata" />;
+    if (reference.kind === "image" && reference.previewUrl) return <img src={reference.previewUrl} alt="" loading="lazy" className="size-9 rounded-md object-cover" />;
+    if (!reference.token && reference.kind === "video" && reference.previewUrl) return <video src={reference.previewUrl} className="size-9 rounded-md bg-black object-cover" muted preload="metadata" />;
     const Icon = reference.kind === "audio" ? Music2 : reference.kind === "video" ? Video : reference.kind === "image" ? ImageIcon : FileText;
     return (
         <span className="grid size-9 shrink-0 place-items-center rounded-md bg-black/10">
@@ -275,7 +284,8 @@ function ReferencePreview({ reference }: { reference: CanvasResourceReference })
 function createReferenceChip(reference: CanvasResourceReference, theme: (typeof canvasThemes)[keyof typeof canvasThemes], onImagePreview: (url: string) => void) {
     const wrapper = document.createElement("span");
     wrapper.contentEditable = "false";
-    wrapper.dataset.refLabel = reference.label;
+    wrapper.dataset.refLabel = reference.token ?? reference.label;
+    wrapper.title = reference.title;
     if (reference.kind === "image" && reference.previewUrl) {
         const image = document.createElement("img");
         image.src = reference.previewUrl;
@@ -294,7 +304,7 @@ function createReferenceChip(reference: CanvasResourceReference, theme: (typeof 
         wrapper.title = reference.text || reference.title;
         const text = document.createElement("span");
         text.className = "block truncate";
-        text.textContent = reference.kind === "text" ? reference.text || reference.title : reference.label;
+        text.textContent = reference.token ? reference.title : reference.kind === "text" ? reference.text || reference.title : reference.label;
         wrapper.appendChild(text);
     }
     return wrapper;
@@ -322,7 +332,7 @@ function removeActiveMention() {
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
     const text = textBeforeCaret();
-    const match = /@([^\s@]*)$/.exec(text);
+    const match = NODE_MENTION_QUERY_PATTERN.exec(text);
     if (!match) return;
     range.setStart(range.startContainer, Math.max(0, range.startOffset - (match[1] || "").length - 1));
     range.deleteContents();
@@ -401,9 +411,7 @@ function placeCaretAtEnd(element: HTMLElement) {
 
 // Split value into text fragments and matching active labels, which are already sorted by descending length.
 function parseTokens(value: string, labels: string[]): Token[] {
-    if (!labels.length) return value ? [{ type: "text", value }] : [];
-    const escaped = labels.map(escapeRegExp).join("|");
-    const pattern = new RegExp(`(${escaped})`, "g");
+    const pattern = new RegExp([NODE_REFERENCE_PATTERN.source, ...labels.map(escapeRegExp)].join("|"), "g");
     const tokens: Token[] = [];
     let lastIndex = 0;
     for (const match of value.matchAll(pattern)) {

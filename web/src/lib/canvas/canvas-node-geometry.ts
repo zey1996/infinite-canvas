@@ -142,6 +142,12 @@ export function normalizeConnection(firstNodeId: string, secondNodeId: string, n
     const first = nodes.find((node) => node.id === firstNodeId);
     const second = nodes.find((node) => node.id === secondNodeId);
     if (!first || !second || first.id === second.id) return null;
+    if (first.type === CanvasNodeType.ReferenceRegistry || second.type === CanvasNodeType.ReferenceRegistry) {
+        const [source, registry] = firstHandleType === "source" ? [first, second] : [second, first];
+        return registry.type === CanvasNodeType.ReferenceRegistry && source.type !== CanvasNodeType.ReferenceRegistry && source.type !== CanvasNodeType.Config
+            ? { fromNodeId: source.id, toNodeId: registry.id }
+            : null;
+    }
     if (second.type === CanvasNodeType.Group) return null;
     if (first.type === CanvasNodeType.Config && second.type === CanvasNodeType.Config) return null;
     if (second.type === CanvasNodeType.Config) return { fromNodeId: first.id, toNodeId: second.id };

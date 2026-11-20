@@ -18,6 +18,7 @@ export enum CanvasNodeType {
     Video = "video",
     Audio = "audio",
     Group = "group",
+    ReferenceRegistry = "reference-registry",
 }
 
 // Node types are open strings: built-ins use CanvasNodeType and plugins use "<pluginId>:<name>".
@@ -49,6 +50,7 @@ export type CanvasNodeText = {
 export type CanvasNodeMetadata = {
     content?: string;
     composerContent?: string;
+    generationSourceNodeId?: string;
     prompt?: string;
     status?: CanvasNodeStatus;
     errorDetails?: string;
@@ -74,6 +76,7 @@ export type CanvasNodeMetadata = {
     audioSpeed?: string;
     audioInstructions?: string;
     references?: string[];
+    globalReferenceNodeIds?: string[];
     naturalWidth?: number;
     naturalHeight?: number;
     freeResize?: boolean;
