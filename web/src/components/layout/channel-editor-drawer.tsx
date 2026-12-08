@@ -1,4 +1,4 @@
-import { Button, Drawer, Input, Segmented, Select, Space } from "antd";
+import { App, Button, Drawer, Input, Segmented, Select, Space } from "antd";
 import { ListPlus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,7 @@ type ScriptTarget = { name: string; capability: ModelCapability; value: string }
 
 export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: boolean; channel: ModelChannel | null; onSave: (channel: ModelChannel) => void; onClose: () => void }) {
     const { t } = useTranslation();
+    const { message } = App.useApp();
     const [draft, setDraft] = useState<ModelChannel | null>(channel);
     const [selectOpen, setSelectOpen] = useState(false);
     const [scriptTarget, setScriptTarget] = useState<ScriptTarget | null>(null);
@@ -40,12 +41,27 @@ export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: 
     };
 
     const setCapability = (name: string, capability: ModelCapability) => setModels(draft.models.map((model) => (model.name === name ? { ...model, capability } : model)));
-    const setScript = (name: string, script: string) => setModels(draft.models.map((model) => (model.name === name ? { ...model, script: script || undefined } : model)));
     const removeModel = (name: string) => setModels(draft.models.filter((model) => model.name !== name));
 
+    const buildChannel = (models: ChannelModel[] = draft.models): ModelChannel => ({
+        ...draft,
+        name: draft.name.trim() || t("config.channels.unnamed"),
+        models: normalizeChannelModels(models),
+    });
+
     const save = () => {
-        onSave({ ...draft, name: draft.name.trim() || t("config.channels.unnamed"), models: normalizeChannelModels(draft.models) });
+        onSave(buildChannel());
+        message.success(t("config.saved"));
         onClose();
+    };
+
+    // 脚本编辑器的保存也要立即落盘；否则用户以为脚本已保存，关闭渠道抽屉后就会丢失。
+    const saveScript = (script: string) => {
+        if (!scriptTarget) return;
+        const models = draft.models.map((model) => (model.name === scriptTarget.name ? { ...model, script: script || undefined } : model));
+        setModels(models);
+        onSave(buildChannel(models));
+        message.success(t("config.saved"));
     };
 
     return (
@@ -121,7 +137,7 @@ export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: 
                 capability={scriptTarget?.capability || "text"}
                 modelName={scriptTarget?.name || ""}
                 value={scriptTarget?.value || ""}
-                onSave={(script) => scriptTarget && setScript(scriptTarget.name, script)}
+                onSave={saveScript}
                 onClose={() => setScriptTarget(null)}
             />
         </Drawer>

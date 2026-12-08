@@ -17,7 +17,7 @@ export type NodeGenerationContext = {
     imageCount: number;
     videoCount: number;
     audioCount: number;
-    referenceSlots: { nodeId: string; type: NodeGenerationResourceInput["type"]; index: number }[];
+    referenceSlots: { nodeId: string; type: NodeGenerationResourceInput["type"]; index: number; title: string; text?: string }[];
 };
 
 type NodeGenerationResourceInput = {
@@ -146,7 +146,7 @@ function readGenerationInput(node: CanvasNodeData, nodes: CanvasNodeData[]): Nod
 
 function referenceSlots(inputs: NodeGenerationResourceInput[]): NodeGenerationContext["referenceSlots"] {
     const count = { image: 0, video: 0, audio: 0, text: 0 };
-    return inputs.map(({ nodeId, type }) => ({ nodeId, type, index: ++count[type] }));
+    return inputs.map(({ nodeId, type, title, text }) => ({ nodeId, type, title, text, index: ++count[type] }));
 }
 
 function formatReferenceLabel(resource: NodeGenerationResourceInput, label: string) {

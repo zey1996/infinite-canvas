@@ -47,10 +47,34 @@ export type CanvasNodeText = {
     content: string;
 };
 
+export type CanvasVersionAsset = {
+    kind: CanvasGenerationMode;
+    name: string;
+    index?: number;
+    storageKey?: string;
+    url?: string;
+    text?: string;
+};
+
+export type CanvasGenerationVersion = {
+    id: string;
+    createdAt: string;
+    mode: CanvasGenerationMode;
+    draftPrompt: string;
+    prompt: string;
+    config: Record<string, string | number>;
+    inputs: CanvasVersionAsset[];
+    status: "pending" | "success" | "partial" | "error" | "canceled" | "paused";
+    outputs?: CanvasVersionAsset[];
+    error?: string;
+};
+
 export type CanvasNodeMetadata = {
     content?: string;
     composerContent?: string;
     generationSourceNodeId?: string;
+    generationVersions?: CanvasGenerationVersion[];
+    generationVersion?: { ownerId: string; id: string };
     prompt?: string;
     status?: CanvasNodeStatus;
     errorDetails?: string;
