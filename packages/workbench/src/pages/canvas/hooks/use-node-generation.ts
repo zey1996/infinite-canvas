@@ -352,7 +352,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             if (!sourceNode) throw new PluginError("PLUGIN_NOT_FOUND");
             const definition = getNodeDefinition(sourceNode.type);
-            if ((definition?.useBuiltinPanel && definition.useBuiltinPanel.mode !== mode) || sourceNode.type === CanvasNodeType.Group) throw new PluginError("PLUGIN_OPERATION_FAILED");
+            if ((definition?.useBuiltinPanel && definition.useBuiltinPanel.mode !== mode) || sourceNode.type === CanvasNodeType.Group || sourceNode.type === CanvasNodeType.ReferenceRegistry) throw new PluginError("PLUGIN_OPERATION_FAILED");
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true, "builtin:channels", generationConfig.model);
@@ -897,7 +897,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             } },
             { command: nodeRetry, title: "重试节点生成", enabled: ({ nodeId, slotId }, context) => {
                 const node = getNode(nodeId, context);
-                return node.type !== CanvasNodeType.Group && !generationRequestsRef.current.has(nodeId) && (slotId === undefined || Boolean(node.metadata?.images?.some((image) => image.id === slotId)));
+                return node.type !== CanvasNodeType.Group && node.type !== CanvasNodeType.ReferenceRegistry && !generationRequestsRef.current.has(nodeId) && (slotId === undefined || Boolean(node.metadata?.images?.some((image) => image.id === slotId)));
             }, run: async ({ nodeId, slotId }, context) => {
                 await handlers.current.handleRetryNode(getNode(nodeId, context), context, slotId);
                 return context.canvas!.getSnapshot();

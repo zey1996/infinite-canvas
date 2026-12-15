@@ -1,3 +1,4 @@
+import { canvasNodeNameKey } from "@workbench/lib/canvas/canvas-node-names";
 import { CANVAS_GRID_SIZE } from "@workbench/constant/canvas";
 import { models } from "@workbench/services/api/models/runtime";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
@@ -1040,6 +1041,10 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     }, []);
 
     const handleNodeTitleChange = useCallback((nodeId: string, title: string) => {
+        if (nodesRef.current.some((other) => other.id !== nodeId && canvasNodeNameKey(other.title) === canvasNodeNameKey(title))) {
+            toast.error("节点名称已存在", workbenchMessageOptions.error);
+            return;
+        }
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
     }, []);
 

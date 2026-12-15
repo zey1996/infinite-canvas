@@ -1,3 +1,4 @@
+import { formatConfigReference } from "@infinite-canvas/shared/canvas/config-references";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -31,7 +32,7 @@ type Token =
     | { type: "reference"; label: string };
 
 // Prompt-panel contentEditable input: @ references embed thumbnail chips instead of plain label text.
-// Serialization converts chips back to reference labels so the generated value matches the former textarea semantics.
+// 保存节点 ID，避免重命名或调整连线后引用指向其他素材。
 export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
@@ -55,9 +56,9 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     }, [references, imagePreview]);
 
     const activeReferences = useMemo(() => references.filter((item) => item.active), [references]);
-    const referenceByLabel = useMemo(() => new Map(activeReferences.map((item) => [item.label, item])), [activeReferences]);
+    const referenceByLabel = useMemo(() => new Map(activeReferences.map((item) => [formatConfigReference(item.nodeId), item])), [activeReferences]);
     // Match longer labels first so a shorter label cannot split a longer one.
-    const activeLabels = useMemo(() => Array.from(new Set(activeReferences.map((item) => item.label))).sort((a, b) => b.length - a.length), [activeReferences]);
+    const activeLabels = useMemo(() => Array.from(new Set(activeReferences.map((item) => formatConfigReference(item.nodeId)))).sort((a, b) => b.length - a.length), [activeReferences]);
     const tokens = useMemo(() => parseTokens(value, activeLabels), [value, activeLabels]);
 
     const candidates = useMemo(() => {
@@ -273,7 +274,7 @@ function MentionMenu({ container, rect, references, activeIndex, theme, onSelect
                     <ReferencePreview reference={reference} />
                     <span className="min-w-0 flex-1">
                         <span className="block font-medium">{reference.label}</span>
-                        <span className="block truncate opacity-65">{reference.text || reference.title}</span>
+                        <span className="block truncate opacity-65">{reference.title}</span>
                     </span>
                 </button>
             ))}
@@ -297,7 +298,7 @@ function ReferencePreview({ reference }: { reference: CanvasResourceReference })
 function createReferenceChip(reference: CanvasResourceReference, theme: (typeof canvasThemes)[keyof typeof canvasThemes], onImagePreview: (reference: CanvasResourceReference) => void) {
     const wrapper = document.createElement(reference.kind === "image" ? "button" : "span");
     wrapper.contentEditable = "false";
-    wrapper.dataset.refLabel = reference.label;
+    wrapper.dataset.refLabel = formatConfigReference(reference.nodeId);
     if (reference.kind === "image") {
         wrapper.setAttribute("type", "button");
         wrapper.setAttribute("aria-label", `预览${reference.label}`);

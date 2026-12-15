@@ -43,21 +43,27 @@ type NodeGenerationGroupInput = {
 export type NodeGenerationInput = NodeGenerationResourceInput | NodeGenerationGroupInput;
 
 export function buildNodeGenerationContext(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], prompt: string, binding?: ScopeBinding): NodeGenerationContext {
-    const inputs = buildNodeGenerationInputs(nodeId, nodes, connections, "execute", binding);
+    const inputs = buildNodeGenerationInputs(nodeId, nodes, connections, "execute", binding, prompt);
     const tokens = parseComposerTokens(prompt);
-    if (tokens.some((token) => token.type === "reference")) {
-        return buildComposerGenerationContext(inputs, tokens);
-    }
-
     const resourceInputs = flattenGenerationInputs(inputs);
-    let textIndex = 0;
-    const upstreamText = resourceInputs.flatMap((input) => (input.text ? [textBlock(generationLabel("text", textIndex++), input.text)] : [])).join("\n\n");
+    const counts = { image: 0, video: 0, audio: 0, text: 0 };
+    const labels = new Map(resourceInputs.map(input => [input.nodeId, generationLabel(input.type, counts[input.type]++)]));
+    for (const input of inputs) {
+        if (input.type === "group") labels.set(input.nodeId, input.children.map(child => labels.get(child.nodeId)).join("、"));
+    }
+    const submitted = tokens.map(token => {
+        if (token.type === "text") return token.value;
+        const label = labels.get(token.nodeId);
+        if (!label) throw new Error("引用的素材已删除或内容为空，请重新选择");
+        return label;
+    }).join("");
+    const upstreamText = resourceInputs.flatMap(input => input.text ? [textBlock(labels.get(input.nodeId)!, input.text)] : []).join("\n\n");
     const referenceImages = resourceInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
     const referenceVideos = resourceInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
     const referenceAudios = resourceInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
 
     return {
-        prompt: upstreamText ? `${prompt}\n\n${upstreamText}` : prompt,
+        prompt: upstreamText ? `${submitted}\n\n${upstreamText}` : submitted,
         signal: AbortSignal.any(resourceInputs.map((input) => input.signal)),
         referenceImages,
         referenceVideos,
@@ -69,57 +75,8 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
     };
 }
 
-function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>): NodeGenerationContext {
-    const inputByNodeId = new Map(inputs.map((input) => [input.nodeId, input]));
-    const selectedInputs: NodeGenerationResourceInput[] = [];
-    const labelByNodeId = new Map<string, string>();
-    const textBlocks: string[] = [];
-    const signals: AbortSignal[] = [];
-    const counts = { image: 0, video: 0, audio: 0, text: 0 };
-    let nextPrompt = "";
-
-    for (const token of tokens) {
-        if (token.type === "text") {
-            nextPrompt += token.value;
-            continue;
-        }
-        const input = inputByNodeId.get(token.nodeId);
-        if (input) {
-            const labels = flattenGenerationInputs([input]).map((resource) => {
-                let label = labelByNodeId.get(resource.nodeId);
-                if (!label) {
-                    label = generationLabel(resource.type, counts[resource.type]++);
-                    labelByNodeId.set(resource.nodeId, label);
-                    signals.push(resource.signal);
-                    if (resource.type === "text") textBlocks.push(textBlock(label, resource.text || ""));
-                    else selectedInputs.push(resource);
-                }
-                return resource.type === "text" ? `【${label}】` : label;
-            });
-            nextPrompt += labels.join("、");
-        }
-    }
-
-    if (textBlocks.length) nextPrompt = `${nextPrompt}\n\n${textBlocks.join("\n\n")}`;
-    const referenceImages = selectedInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
-    const referenceVideos = selectedInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
-    const referenceAudios = selectedInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
-
-    return {
-        prompt: nextPrompt,
-        signal: AbortSignal.any(signals),
-        referenceImages,
-        referenceVideos,
-        referenceAudios,
-        textCount: counts.text,
-        imageCount: referenceImages.length,
-        videoCount: referenceVideos.length,
-        audioCount: referenceAudios.length,
-    };
-}
-
-export function buildNodeGenerationInputs(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], mode: "render" | "execute" = "render", binding?: ScopeBinding): NodeGenerationInput[] {
-    return getGenerationResourceNodes(nodeId, nodes, connections, mode, binding).flatMap((node): NodeGenerationInput[] => {
+export function buildNodeGenerationInputs(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], mode: "render" | "execute" = "render", binding?: ScopeBinding, prompt?: string): NodeGenerationInput[] {
+    return getGenerationResourceNodes(nodeId, nodes, connections, mode, binding, prompt).flatMap((node): NodeGenerationInput[] => {
         if (node.type === CanvasNodeType.Group) {
             const children = getGroupResourceNodes(node.id, nodes, mode, binding).flatMap((child) => readNodeGenerationResource(child, mode, binding));
             return children.length ? [{ nodeId: node.id, type: "group", title: node.title, children }] : [];

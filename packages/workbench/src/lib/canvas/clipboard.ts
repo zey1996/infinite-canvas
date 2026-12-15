@@ -51,6 +51,7 @@ export function registerCanvasClipboard(session: CanvasSession, onAvailable?: (a
         const nodes = fragment.nodes.map((source) => {
             const node = cloneNodeForCopy(source);
             let metadata = node.metadata;
+            if (metadata?.globalReferenceNodeIds) metadata = { ...metadata, globalReferenceNodeIds: metadata.globalReferenceNodeIds.map(id => ids.get(id) ?? id) };
             if (metadata?.groupId !== undefined) metadata = { ...metadata, groupId: ids.get(metadata.groupId) };
             if (metadata && ["text", "image", "video", "audio"].includes(node.type)) {
                 for (const field of ["composerContent", "prompt"] as const) {

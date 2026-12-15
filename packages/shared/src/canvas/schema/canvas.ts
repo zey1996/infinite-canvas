@@ -2,7 +2,7 @@ import { z } from "zod";
 import { pluginJsonSchema, projectDomainDeclarationSchema, type PluginJsonValue } from "../../plugins.js";
 
 export enum CanvasNodeType {
-    Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group",
+    Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group", ReferenceRegistry = "reference-registry",
 }
 export type CanvasNodeTypeId = CanvasNodeType | (string & {});
 export const positionSchema = z.object({ x: z.number().finite(), y: z.number().finite() });
@@ -82,6 +82,7 @@ export const nodeMetadataSchema = z.object({
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
     webVideoSubmissionId: z.string().min(1).optional(),
     webVideoTask: webVideoTaskSchema.optional(),
+    globalReferenceNodeIds: z.array(z.string()).optional(),
     groupId: z.string().optional(),
     interactive: z.boolean().optional(),
 }).passthrough();

@@ -23,7 +23,7 @@ import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plu
 import { canvasApply, nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
-import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
+import { getGenerationResourceNodes, getMentionResourceNodes, registeredResources, referenceChoices } from "@workbench/lib/canvas/canvas-resource-references";
 import { applyNodeConfigPatch } from "@workbench/lib/canvas/canvas-node-factory";
 import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
 import { CanvasNodeReferenceBar } from "./canvas-node-reference-bar";
@@ -39,8 +39,13 @@ type CanvasNodePromptPanelProps = {
 export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: CanvasNodePromptPanelProps) {
     const { node, isGenerating: isRunning } = ctx;
     const nodes = ctx.getNodes();
-    const connectedNodes = ctx.getUpstream();
-    const mentionReferences = buildNodeMentionReferences(node, nodes, ctx.getConnections(), ctx.scope);
+    const connections = ctx.getConnections();
+    const connectedNodes = getGenerationResourceNodes(node.id, nodes, connections, "render", ctx.scope);
+    const active = connectedNodes.length ? getMentionResourceNodes(node.id, nodes, connections, ctx.scope) : [];
+    const registered = registeredResources(nodes, connections, ctx.scope).filter(item => item.id !== node.id && !active.some(input => input.id === item.id));
+    const mentionReferences = referenceChoices([...active, ...registered], ctx.scope);
+    const selected = node.metadata?.globalReferenceNodeIds ?? [];
+    const missing = selected.filter(id => !active.some(input => input.id === id));
     const globalConfig = useEffectiveConfig();
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -50,7 +55,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(inferMediaScale(nodeConfig.size) === "auto" ? "2k" : inferMediaScale(nodeConfig.size), fixedRatio), count: "1" } : nodeConfig;
     const hasTextContent = mode === "text" && Boolean(node.metadata?.content);
     const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
-    const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
+    const canUseReferences = mentionReferences.slice(0, active.length).some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
     const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); };
@@ -64,7 +69,9 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const onStartReferenceSelection = (nodeId: string) => { void hostActions.nodeSelectReferences({ nodeId }, ctx.scope.signal).catch(report); };
     const onDisconnectReference = (fromNodeId: string, toNodeId: string) => {
         const ids = ctx.getConnections().filter((edge) => edge.fromNodeId === fromNodeId && edge.toNodeId === toNodeId).map((edge) => edge.id);
-        void ctx.commands.execute(canvasApply, { ops: [{ type: "delete_connections", ids }] }, { scope: ctx.scope }).catch(report);
+        if (ids.length) void ctx.commands.execute(canvasApply, { ops: [{ type: "delete_connections", ids }] }, { scope: ctx.scope }).catch(report);
+        else if (selected.includes(fromNodeId)) onConfigChange(nodeId, { globalReferenceNodeIds: selected.filter(id => id !== fromNodeId) });
+        else toast.info("请在提示词中删除对应的引用");
     };
 
     // Restore prompts only when switching nodes; preserve the current input after generation on the same node.
@@ -79,6 +86,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     };
 
     const submit = () => {
+        if (missing.length) {
+            toast.warning("已选素材已删除或内容为空，请移除后重新选择");
+            return;
+        }
         const text = prompt;
         if ((!text && !canUseReferences) || isRunning) return;
         void ctx.commands.execute(nodeGenerate, { nodeId: node.id, mode, prompt: text }, { scope: ctx.scope }).catch((error) => {
@@ -101,7 +112,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
         >
-            <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />
+            {missing.length > 0 && <button type="button" className="mb-2 text-xs text-destructive" onClick={() => onConfigChange(node.id, { globalReferenceNodeIds: selected.filter(id => !missing.includes(id)) })}>
+                移除 {missing.length} 个失效引用
+            </button>}
+            <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} registered={registered} onSelectGlobal={id => onConfigChange(node.id, { globalReferenceNodeIds: [...selected, id] })} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />
             <CanvasPromptChipInput
                 value={prompt}
                 references={mentionReferences}
@@ -170,7 +184,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
             </div>
             <CanvasDialog title="编辑提示词" open={expanded} width={760} onClose={() => setExpanded(false)}>
                 <div data-canvas-no-zoom className="pt-2" onWheelCapture={(event) => event.stopPropagation()}>
-                    <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection?.(nodeId); }} />
+                    <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} registered={registered} onSelectGlobal={id => onConfigChange(node.id, { globalReferenceNodeIds: [...selected, id] })} onDisconnect={onDisconnectReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection?.(nodeId); }} />
                     <CanvasPromptChipInput
                         value={prompt}
                         references={mentionReferences}

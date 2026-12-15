@@ -36,7 +36,7 @@ export function pluginAiPrompt(directory: string) {
 - 事件 ctx.on：document.committed（{ projectId, revision, source, operation }）、document.saved、document.saveFailed、selection.changed、viewport.changed、result.applied（生成结果写入节点后，含 kind、nodeIds）、model.call.started、model.call.finished。回调里写画布要避免形成事件循环，source 可用于区分来源。
 - 模型能力 ctx.models（每个方法只接收一个对象参数）：generateText({ prompt, system?, model?, onDelta? }) 返回 { text }；generateImage({ prompt, references?, count?, size?, model? }) 返回 { images: [dataURL] }；generateVideo / submitVideo 生成视频；listModels({ capability? }) 返回可选模型；defaultModel({ capability }) 返回默认模型 id。使用宿主已配置的模型和密钥；没配置会抛错，用 try/catch 向用户提示。
 - 画布对象 canvas（PluginCanvas）：getNodes()、getConnections()、getSelectedIds()、getSnapshot()、transact(ops)（返回 Promise，依赖该写入的操作要等待它）、undo()、redo()、setSelection({ nodeIds, connectionId: null })、setViewport({ x, y, k })、on(event, handler)。
-- 画布节点 { id, type, title, position: { x, y }, width, height, metadata }，type 为 text、image、video、audio、group 或插件自定义类型。文本节点内容在 metadata.content；图片、视频、音频的素材在 metadata 里（读取时用 node.metadata 并优先复用已有字段，不要猜测字段名，不确定就先打印节点结构）。
+- 画布节点 { id, type, title, position: { x, y }, width, height, metadata }，type 为 text、image、video、audio、group、reference-registry（素材注册）或插件自定义类型。文本节点内容在 metadata.content；图片、视频、音频的素材在 metadata 里（读取时用 node.metadata 并优先复用已有字段，不要猜测字段名，不确定就先打印节点结构）。
 - transact 的 ops（数组，一次提交，任一失败则全部不生效）：
   - { type: "add_node", node: { id, type: "text", title, position: { x, y }, width: 340, height: 240, metadata: { content: "文字", status: "success", fontSize: 14 } } }（id 自己生成，不能重复；新节点不要与已有节点重叠，先读取 canvas.getNodes() 算出空位）
   - { type: "update_node", id, patch?: { title?, position?, width?, height?, metadata? }, metadata? }（metadata 只合并传入的字段）

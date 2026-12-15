@@ -1,3 +1,4 @@
+import { parseComposerTokens } from "@infinite-canvas/shared/canvas/config-references";
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
@@ -42,11 +43,30 @@ export function getMentionResourceNodes<T extends ReadonlyCanvasNode>(nodeId: st
     return node && isResourceNode(node, "render", binding) ? [node] : [];
 }
 
-export function getGenerationResourceNodes<T extends ReadonlyCanvasNode>(nodeId: string, nodes: readonly T[], connections: readonly ReadonlyCanvasConnection[], mode: "render" | "execute", binding?: ScopeBinding) {
-    return connections
-        .filter((connection) => connection.toNodeId === nodeId)
-        .map((connection) => nodes.find((node) => node.id === connection.fromNodeId))
+export function getGenerationResourceNodes<T extends ReadonlyCanvasNode>(nodeId: string, nodes: readonly T[], connections: readonly ReadonlyCanvasConnection[], mode: "render" | "execute", binding?: ScopeBinding, prompt?: string) {
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const metadata = byId.get(nodeId)?.metadata;
+    const ids = connections.filter(edge => edge.toNodeId === nodeId).map(edge => edge.fromNodeId);
+    ids.push(...(metadata?.globalReferenceNodeIds ?? []));
+    for (const token of parseComposerTokens(prompt ?? metadata?.composerContent ?? "")) {
+        if (token.type === "reference") ids.push(token.nodeId);
+    }
+    const resources = [...new Set(ids)].filter(id => id !== nodeId).map(id => byId.get(id))
         .filter((node): node is T => Boolean(node && isCanvasReferenceNode(node, nodes, mode, binding)));
+    if (mode === "execute" && metadata?.globalReferenceNodeIds?.some(id => !resources.some(node => node.id === id))) {
+        throw new Error("已选素材已删除或内容为空，请移除后重新选择");
+    }
+    return resources;
+}
+
+export function registeredResources(nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], binding: ScopeBinding) {
+    const registries = new Set(nodes.filter(node => node.type === CanvasNodeType.ReferenceRegistry).map(node => node.id));
+    const ids = new Set(connections.filter(edge => registries.has(edge.toNodeId)).map(edge => edge.fromNodeId));
+    return expandGroupResourceNodes(nodes.filter(node => ids.has(node.id)), nodes, binding).filter(node => isResourceNode(node, "render", binding));
+}
+
+export function referenceChoices(nodes: readonly ReadonlyCanvasNode[], binding: ScopeBinding) {
+    return labelResourceNodes([...nodes], true, binding);
 }
 
 function hasGroupResources(node: ReadonlyCanvasNode, nodes: readonly ReadonlyCanvasNode[], mode: "render" | "execute", binding?: ScopeBinding) {

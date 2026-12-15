@@ -1,3 +1,4 @@
+import { ensureUniqueCanvasNodeNames } from "./canvas-node-names";
 import { uploadMediaFile, type UploadedFile } from "@workbench/services/file-storage";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { nanoid } from "nanoid";
@@ -118,6 +119,7 @@ export class CanvasSession implements PublicCanvasSession {
         this.assertActive();
         const before = this.snapshot;
         const changed = graph.nodes !== this.document.nodes || graph.connections !== this.document.connections;
+        if (graph.nodes !== this.document.nodes) graph = { ...graph, nodes: ensureUniqueCanvasNodeNames(graph.nodes, this.document.nodes) };
         const visualGraph = !changed && this.preview ? this.preview.graph : graph;
         const selection = this.selected(visualGraph, options.selection);
         const candidateViewport = options.viewport ? viewportSchema.parse(options.viewport) : before.viewport;
