@@ -2,6 +2,8 @@ import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_SPECS } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { getNodeSpec as getRegistryNodeSpec } from "@workbench/lib/canvas/node-registry";
 
+export const CANVAS_GRID_SIZE = 48;
+
 // Return built-in specs directly and resolve plugin types from the registry.
 export function getNodeSpec(type: string) {
     if ((Object.values(CanvasNodeType) as string[]).includes(type)) return NODE_SPECS[type as CanvasNodeType];

@@ -1,3 +1,4 @@
+import { CANVAS_GRID_SIZE } from "@workbench/constant/canvas";
 import { models } from "@workbench/services/api/models/runtime";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
@@ -747,10 +748,15 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         const wasClick = !dragRef.current.hasMoved && dragRef.current.initialSelectedNodes.size === 1;
         const clickedNodeId = dragRef.current.initialSelectedNodes.keys().next().value;
         const currentViewport = viewportRef.current;
-        const dx = clientX == null ? 0 : (clientX - dragRef.current.startX) / currentViewport.k;
-        const dy = clientY == null ? 0 : (clientY - dragRef.current.startY) / currentViewport.k;
+        let dx = clientX == null ? 0 : (clientX - dragRef.current.startX) / currentViewport.k;
+        let dy = clientY == null ? 0 : (clientY - dragRef.current.startY) / currentViewport.k;
         const initialPositions = dragRef.current.initialSelectedNodes;
         const movedIds = dragRef.current.movedIds;
+        const anchor = initialPositions.values().next().value;
+        if (anchor && currentProject?.backgroundMode !== "blank") {
+            dx = Math.round((anchor.x + dx) / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE - anchor.x;
+            dy = Math.round((anchor.y + dy) / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE - anchor.y;
+        }
 
         nodeDraggingRef.current = false;
         setIsNodeDragging(false);
@@ -797,7 +803,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 }
             }
         }
-    }, [focusNode]);
+    }, [focusNode, currentProject?.backgroundMode]);
 
     const handleGlobalMouseMove = useCallback(
         (event: MouseEvent) => {
