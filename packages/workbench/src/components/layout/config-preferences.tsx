@@ -77,9 +77,13 @@ export function ConfigPreferences() {
                 <label htmlFor={`${sectionId}-count`} className="mb-2 block w-fit text-sm leading-[22px]">画布默认生图张数</label>
                 <Input id={`${sectionId}-count`} className="settings-network-field" type="number" min={1} max={15} aria-describedby={`${sectionId}-count-help`} value={config.canvasImageCount}
                     onChange={(event) => updateConfig("canvasImageCount", event.target.value)} onBlur={(event) => updateConfig("canvasImageCount", normalizeImageCount(event.target.value))} />
-                <p id={`${sectionId}-count-help`} className="min-h-6 text-sm leading-[22px] text-(--channel-tertiary)">新建画布图片节点时使用；创作页张数可在输入框的参数弹窗里选择。</p>
+                <p id={`${sectionId}-count-help`} className="min-h-6 text-sm leading-[22px] text-(--channel-tertiary)">画布生图时统一使用；创作页张数可在输入框的参数弹窗里选择。</p>
             </div>
         </section>
+        <div className="settings-network generation-workspace-controls mb-6 flex min-h-8 items-center justify-between gap-3">
+            <label htmlFor={`${sectionId}-overwrite`} className="text-sm">原地重新生成图片</label>
+            <SettingsNetworkSwitch id={`${sectionId}-overwrite`} checked={config.nodeRegenerateBehavior === "overwrite"} onCheckedChange={checked => updateConfig("nodeRegenerateBehavior", checked ? "overwrite" : "new-node")} />
+        </div>
         <div className="settings-network generation-workspace-controls mb-6 flex min-h-8 items-center justify-between gap-3">
             <label htmlFor={`${sectionId}-focus`} className="text-sm">选中自动居中</label>
             <SettingsNetworkSwitch id={`${sectionId}-focus`} checked={config.autoFocusOnSelect} onCheckedChange={(checked) => updateConfig("autoFocusOnSelect", checked)} />

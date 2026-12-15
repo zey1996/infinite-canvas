@@ -28,6 +28,11 @@ export function visitNodeMedia(node: CanvasNodeData, visit: (resource: NodeMedia
     if (meta.storageKey && (kind === "image" || kind === "video" || kind === "audio")) {
         visit({ collection: kind === "image" ? "images" : "media", key: meta.storageKey }, meta);
     }
+    for (const version of meta.generationVersions ?? []) {
+        for (const asset of [...version.inputs, ...version.outputs]) {
+            if (asset.storageKey && asset.kind !== "text") visit({ collection: asset.kind === "image" ? "images" : "media", key: asset.storageKey }, asset);
+        }
+    }
     for (const file of meta.attachments ?? []) visit({ collection: "media", key: file.storageKey }, file);
     for (const image of meta.images ?? []) if (image.storageKey) visit({ collection: "images", key: image.storageKey }, image);
     for (const ref of meta.references ?? []) if ("storageKey" in ref) visit({ collection: ref.kind === "image" ? "images" : "media", key: ref.storageKey }, ref);
@@ -50,6 +55,11 @@ export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapRes
         }
         for (const image of meta.images ?? []) {
             image.content = withoutTemporaryUrl(image.content, !!image.storageKey, requireFiles);
+        }
+        for (const version of meta.generationVersions ?? []) {
+            for (const asset of [...version.inputs, ...version.outputs]) {
+                if (asset.url) asset.url = withoutTemporaryUrl(asset.url, !!asset.storageKey, requireFiles);
+            }
         }
         if (meta.references) meta.references = meta.references.filter((ref) => {
             if ("storageKey" in ref) return true;

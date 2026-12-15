@@ -26,12 +26,13 @@ type ImageSettingsPanelProps = {
     onConfigChange: (key: "quality" | "size" | "count" | "background", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
+    canvasDefaults?: boolean;
     className?: string;
     /** 固定宽高比时只保留质量、分辨率与透明背景。 */
     fixedRatio?: string;
 };
 
-export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = true, fixedRatio, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: ImageSettingsPanelProps) {
+export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = true, canvasDefaults, fixedRatio, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: ImageSettingsPanelProps) {
     const [snapDimensionToStep, setSnapDimensionToStep] = useState(true);
     const quality = config.quality || "auto";
     const count = Math.max(1, Math.floor(Math.abs(Number(config.count)) || 1));
@@ -70,7 +71,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
             }}
         >
             {showTitle ? <div className="text-lg font-semibold">图像设置</div> : null}
-            <div className="space-y-2.5">
+            {!canvasDefaults && <div className="space-y-2.5">
                 <SettingTitle color={theme.node.muted}>质量</SettingTitle>
                 <div className="grid grid-cols-3 gap-2.5 @min-[22rem]:grid-cols-6">
                     {qualityList.map((item) => (
@@ -79,7 +80,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         </OptionPill>
                     ))}
                 </div>
-            </div>
+            </div>}
             {fixedRatio ? null : <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-3">
                         <SettingTitle color={theme.node.muted}>尺寸</SettingTitle>
@@ -135,7 +136,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                     <ParameterSwitch label="透明背景" checked={transparentBackground} onChange={(checked) => onConfigChange("background", checked ? "transparent" : "")} />
                 </span>
             </div>
-            {fixedRatio ? null : <div className="space-y-2.5">
+            {fixedRatio || canvasDefaults ? null : <div className="space-y-2.5">
                     <SettingTitle color={theme.node.muted}>生成张数</SettingTitle>
                     <div className="grid grid-cols-4 gap-2.5 @min-[22rem]:grid-cols-6">
                         {countList.map((item) => (

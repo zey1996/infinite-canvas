@@ -71,6 +71,9 @@ export function registerCanvasNodeActions(session: CanvasSession, onGroupedSelec
             const source = nodes.find((node) => node.id === nodeId)!;
             const id = nanoid();
             const node = { ...cloneNodeForCopy(source), id, title: `${source.title} Copy`, position: { x: source.position.x + 36, y: source.position.y + 36 } };
+            if (node.metadata?.generationVersion || node.metadata?.generationVersions) {
+                node.metadata = { ...node.metadata, generationVersion: undefined, generationVersions: node.metadata.generationVersions?.map(version => ({ ...version, outputId: id })) };
+            }
             const commit = () => {
                 const canvas = context.canvas!;
                 const connections = canvas.getConnections().filter((edge) => edge.toNodeId === nodeId).map((edge) => ({ ...edge, id: nanoid(), toNodeId: id }));

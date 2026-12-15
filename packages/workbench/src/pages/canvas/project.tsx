@@ -1,3 +1,4 @@
+import { settleVersions } from "@workbench/lib/canvas/generation-versions";
 import { canvasNodeNameKey } from "@workbench/lib/canvas/canvas-node-names";
 import { CANVAS_GRID_SIZE } from "@workbench/constant/canvas";
 import { models } from "@workbench/services/api/models/runtime";
@@ -6,7 +7,8 @@ import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plug
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Group, LoaderCircle, Video } from "lucide-react";
+import { GenerationHistory } from "@workbench/components/canvas/generation-history";
+import { Group, History, LoaderCircle, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { useConfigStore } from "@workbench/stores/use-config-store";
@@ -108,7 +110,7 @@ export default function CanvasPage() {
         if (!hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
         if (!project) { navigate("/canvas", { replace: true }); return; }
-        const nodes = resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks));
+        const nodes = settleVersions(resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks)));
         const restored = { ...project, nodes };
         if (nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
         const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
@@ -198,6 +200,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     useLayoutEffect(() => view ? registerCanvasViewCommands(session, view) : undefined, [session, view]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const [historyId, setHistoryId] = useState<string | null>(null);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
@@ -490,6 +493,12 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     // The toolbar follows a single selected node selected by click, creation, marquee, or keyboard.
     // It stays hidden for multi-selection and while isNodeDragging is true.
     const singleSelectedNodeId = selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
+    const historyFor = (node?: CanvasNodeData | null) => {
+        const link = node?.metadata?.generationVersion;
+        return (link && nodeById.get(link.ownerId)?.metadata?.generationVersions) || node?.metadata?.generationVersions;
+    };
+    const historyNode = historyId ? nodeById.get(historyId) : undefined;
+    const history = historyFor(historyNode);
     const toolbarNode = (toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null) || (singleSelectedNodeId ? nodeById.get(singleSelectedNodeId) || null : null);
     const panelNode = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
     const fullscreenNode = panelNode && getNodeDefinition(panelNode.type)?.panelPresentation === "fullscreen" ? panelNode : null;
@@ -1207,10 +1216,14 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 <CanvasHoverPreview node={hoverNodeId ? nodeById.get(hoverNodeId) ?? null : null} size={size} />
 
+                {history && <GenerationHistory versions={history} selected={historyNode?.metadata?.generationVersion?.id} onClose={() => setHistoryId(null)} />}
                 <CanvasNodeHoverToolbar
                     node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen || Boolean(referencePickerNodeId) || expandedBatchNodeIds.has(toolbarNode?.id || "") ? null : toolbarNode}
                     viewport={viewport}
-                    extraTools={toolbarNode ? buildNodeToolbarItems(toolbarNode) : undefined}
+                    extraTools={toolbarNode ? [
+                        ...(historyFor(toolbarNode)?.length ? [{ id: "builtin:versions", title: "生成版本", label: "版本", icon: <History />, onClick: () => setHistoryId(toolbarNode.id) }] : []),
+                        ...buildNodeToolbarItems(toolbarNode),
+                    ] : undefined}
                     onKeep={keepNodeToolbar}
                     onLeave={hideNodeToolbar}
                 />

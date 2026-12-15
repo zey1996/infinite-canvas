@@ -54,9 +54,10 @@ export function buildGenerationConfig(config: AiConfig, node: ReadonlyCanvasNode
         ...config,
         model: resolveModelForCapability(config, node?.metadata?.model, mode),
         reasoningEffort: node?.metadata?.reasoningEffort || config.reasoningEffort || defaultConfig.reasoningEffort,
-        quality: node?.metadata?.quality || config.quality || defaultConfig.quality,
+        quality: config.quality || defaultConfig.quality,
         size: node?.metadata?.size || (mode === "video" ? config.videoSize : config.size) || defaultConfig.size,
         background: node?.metadata?.background ?? config.background ?? defaultConfig.background,
+        videoSize: node?.metadata?.size || config.videoSize || defaultConfig.videoSize,
         videoSeconds: node?.metadata?.seconds || config.videoSeconds || defaultConfig.videoSeconds,
         vquality: node?.metadata?.vquality || config.vquality || defaultConfig.vquality,
         videoGenerateAudio: node?.metadata?.generateAudio || config.videoGenerateAudio || defaultConfig.videoGenerateAudio,
@@ -66,7 +67,7 @@ export function buildGenerationConfig(config: AiConfig, node: ReadonlyCanvasNode
         audioFormat: node?.metadata?.audioFormat || config.audioFormat || defaultConfig.audioFormat,
         audioSpeed: node?.metadata?.audioSpeed || config.audioSpeed || defaultConfig.audioSpeed,
         audioInstructions: node?.metadata?.audioInstructions || config.audioInstructions || defaultConfig.audioInstructions,
-        count: String(node?.metadata?.count || (mode === "image" ? config.canvasImageCount || config.count : config.count) || defaultConfig.count),
+        count: String((mode === "image" ? config.canvasImageCount : node?.metadata?.count) || config.count || defaultConfig.count),
     };
 }
 
@@ -108,7 +109,9 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[], projectId: s
     }
     return current.map<CanvasNodeData>((node) => {
         if (node.metadata?.status !== "loading" || activeNodes.has(node.id)) return node;
-        const hasResult = (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) && hasNodeMedia(node);
+        const hasResult = node.metadata.generationVersion
+            ? [...(node.metadata.images ?? []), ...(node.metadata.texts ?? [])].some(item => item.status === "success")
+            : (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) && hasNodeMedia(node);
         return {
             ...node, metadata: {
                 ...node.metadata,

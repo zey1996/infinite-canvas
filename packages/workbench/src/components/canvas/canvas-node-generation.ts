@@ -16,6 +16,7 @@ export type NodeGenerationContext = {
     referenceImages: ReferenceImage[];
     referenceVideos: ReferenceVideo[];
     referenceAudios: ReferenceAudio[];
+    texts: { name: string; text: string }[];
     textCount: number;
     imageCount: number;
     videoCount: number;
@@ -68,6 +69,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
         referenceImages,
         referenceVideos,
         referenceAudios,
+        texts: resourceInputs.flatMap(item => item.text ? [{ name: item.title, text: item.text }] : []),
         textCount: resourceInputs.filter((input) => input.type === "text").length,
         imageCount: referenceImages.length,
         videoCount: referenceVideos.length,

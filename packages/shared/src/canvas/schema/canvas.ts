@@ -41,6 +41,19 @@ export function sameCanvasVideoRun(a: CanvasWebVideoTask, b: CanvasWebVideoTask)
 export function isWebVideoTaskOwner(projectId: string, node: { readonly id: string; readonly type: string }, binding: CanvasWebVideoTask): boolean {
     return node.type === CanvasNodeType.Video && binding.nodeId === node.id && binding.projectId === projectId;
 }
+const versionAsset = z.object({
+    kind: generationModeSchema, name: z.string(), text: z.string().optional(),
+    storageKey: z.string().optional(), url: z.string().optional(),
+});
+const generationVersion = z.object({
+    id: z.string(), outputId: z.string(), slotId: z.string().optional(), createdAt: z.string(),
+    mode: generationModeSchema, prompt: z.string(), submitted: z.string(),
+    settings: z.record(z.string(), z.union([z.string(), z.number()])),
+    inputs: z.array(versionAsset), outputs: z.array(versionAsset),
+    status: z.enum(["pending", "paused", "success", "partial", "error", "stopped"]), error: z.string().optional(),
+});
+export type GenerationVersion = z.infer<typeof generationVersion>;
+export type VersionAsset = z.infer<typeof versionAsset>;
 export const nodeMetadataSchema = z.object({
     content: z.string().optional(),
     composerContent: z.string().optional(),
@@ -82,6 +95,8 @@ export const nodeMetadataSchema = z.object({
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
     webVideoSubmissionId: z.string().min(1).optional(),
     webVideoTask: webVideoTaskSchema.optional(),
+    generationVersions: z.array(generationVersion).optional(),
+    generationVersion: z.object({ ownerId: z.string(), id: z.string() }).optional(),
     globalReferenceNodeIds: z.array(z.string()).optional(),
     groupId: z.string().optional(),
     interactive: z.boolean().optional(),
